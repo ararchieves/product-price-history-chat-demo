@@ -44,6 +44,8 @@ def main():
         products_data_cleaned[asin] = {
             "buybox_price_history": buybox_price_history_cleaned,
             "live_deals": live_deals,
+            "title": title,
+            "brand": brand,
         }
 
     out_path = os.path.join("data", "products_data_cleaned.json")
