@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/schemas/products_data_cleaned.json",
+  "title": "products_data_cleaned",
+  "description": "Shape written by scripts/clean_data.py to products_data_cleaned.json",
+  "type": "object",
+  "additionalProperties": {
+    "$ref": "#/$defs/product"
+  },
+  "$defs": {
+    "liveDeal": {
+      "type": "object",
+      "required": ["accessType", "badge", "dealType"],
+      "properties": {
+        "accessType": {
+          "type": "string",
+          "description": "e.g. PRIME_EXCLUSIVE"
+        },
+        "badge": {
+          "type": "string",
+          "description": "Display label for the deal"
+        },
+        "dealType": {
+          "type": "string",
+          "description": "e.g. EARLY_ACCESS_WITH_PRIME"
+        }
+      },
+      "additionalProperties": true
+    },
+    "product": {
+      "type": "object",
+      "required": [
+        "buybox_price_history",
+        "live_deals",
+        "title",
+        "brand"
+      ],
+      "properties": {
+        "buybox_price_history": {
+          "type": "array",
+          "description": "Buy Box price samples: [UTC time, price]. Time is strftime %Y-%m-%dT%H:%M:%SZ; price is raw Keepa cents / 100. Negative raw prices are dropped.",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "number",
+                "description": "Price in major currency units (float)"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2,
+            "items": false
+          }
+        },
+        "live_deals": {
+          "type": "array",
+          "description": "Active deal badges from source; each item has accessType, badge, and dealType.",
+          "items": {
+            "$ref": "#/$defs/liveDeal"
+          }
+        },
+        "title": {
+          "type": ["string", "null"]
+        },
+        "brand": {
+          "type": ["string", "null"]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
