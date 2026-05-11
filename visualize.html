@@ -1,0 +1,1016 @@
+<!--
+  Product Price History Dashboard
+  Serve from the repo root with a local static server:
+    python -m http.server 8080
+  Then open http://localhost:8080/visualize.html
+  (fetch() does not work over file:// due to CORS restrictions)
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NSTAR — Price History</title>
+
+<!-- Fonts -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+<!-- Chart.js + adapters -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
+
+<style>
+/* ── Theme tokens (shadcn-style) ─────────────────────────── */
+:root {
+  --background: #fafaf9;
+  --foreground: #1c1917;
+  --card: #ffffff;
+  --card-foreground: #1c1917;
+  --muted: #f5f5f4;
+  --muted-foreground: #78716c;
+  --border: #e7e5e4;
+  --border-strong: #d6d3d1;
+  --primary: #ea580c;
+  --primary-hover: #c2410c;
+  --primary-foreground: #ffffff;
+  --accent: #fff7ed;
+  --accent-foreground: #9a3412;
+  --destructive: #dc2626;
+  --radius: 8px;
+  --sidebar-width: 220px;
+  --font-body: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-display: 'IBM Plex Sans', system-ui, sans-serif;
+  --shadow-sm: 0 1px 2px rgba(28,25,23,.05);
+  --shadow-md: 0 4px 12px rgba(28,25,23,.08);
+  --shadow-lg: 0 12px 40px rgba(28,25,23,.12);
+}
+
+/* ── Reset ────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { font-size: 14px; }
+body {
+  font-family: var(--font-body);
+  color: var(--foreground);
+  background: var(--background);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── Layout ───────────────────────────────────────────────── */
+.shell {
+  display: flex;
+  min-height: 100vh;
+}
+
+/* Sidebar */
+.sidebar {
+  width: var(--sidebar-width);
+  background: var(--card);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 24px 16px;
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  z-index: 20;
+}
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 32px;
+  padding: 0 4px;
+}
+.sidebar-brand svg { flex-shrink: 0; }
+.sidebar-brand span {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.35rem;
+  letter-spacing: -0.02em;
+  color: var(--foreground);
+}
+.sidebar-nav { list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.sidebar-nav a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  text-decoration: none;
+  font-weight: 500;
+  font-size: .92rem;
+  transition: background .15s, color .15s;
+}
+.sidebar-nav a:hover { background: var(--muted); color: var(--foreground); }
+.sidebar-nav a.active { background: var(--accent); color: var(--accent-foreground); font-weight: 600; }
+
+.sidebar-footer {
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  font-size: .82rem;
+  color: var(--muted-foreground);
+}
+
+/* Main area */
+.main {
+  margin-left: var(--sidebar-width);
+  flex: 1;
+  padding: 28px 36px 48px;
+  min-width: 0;
+}
+
+/* Breadcrumb */
+.breadcrumb {
+  font-size: .82rem;
+  color: var(--muted-foreground);
+  margin-bottom: 6px;
+}
+.breadcrumb a { color: var(--muted-foreground); text-decoration: none; }
+.breadcrumb a:hover { color: var(--foreground); }
+
+/* Page header */
+.page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+  flex-wrap: wrap;
+}
+.page-title {
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+.stat-pills {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.stat-pill {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 6px 14px;
+  font-size: .82rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: var(--shadow-sm);
+}
+.stat-pill strong {
+  font-weight: 700;
+  color: var(--foreground);
+}
+.stat-pill span { color: var(--muted-foreground); }
+
+/* Controls bar */
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.chip-group {
+  display: flex;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--card);
+}
+.chip {
+  padding: 7px 16px;
+  font-size: .82rem;
+  font-weight: 500;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+  transition: background .15s, color .15s;
+  border-right: 1px solid var(--border);
+  font-family: inherit;
+}
+.chip:last-child { border-right: none; }
+.chip:hover { background: var(--muted); color: var(--foreground); }
+.chip.active {
+  background: var(--foreground);
+  color: var(--primary-foreground);
+}
+.search-box {
+  flex: 1;
+  min-width: 180px;
+  max-width: 320px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: .88rem;
+  font-family: inherit;
+  background: var(--card);
+  color: var(--foreground);
+  outline: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+.search-box::placeholder { color: var(--muted-foreground); }
+.search-box:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(234,88,12,.12);
+}
+
+/* Table */
+.table-wrap {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
+}
+thead th {
+  text-align: left;
+  padding: 12px 14px;
+  font-size: .78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--muted-foreground);
+  border-bottom: 1px solid var(--border);
+  background: var(--muted);
+  white-space: nowrap;
+  user-select: none;
+}
+tbody tr {
+  transition: background .12s;
+  animation: rowIn .35s ease both;
+}
+tbody tr:hover { background: var(--accent); }
+tbody td {
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: .88rem;
+  vertical-align: middle;
+}
+tbody tr:last-child td { border-bottom: none; }
+
+.col-asin { font-weight: 600; font-family: 'IBM Plex Sans', monospace; white-space: nowrap; }
+.col-title {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.col-brand { color: var(--muted-foreground); white-space: nowrap; }
+.col-price { font-weight: 600; white-space: nowrap; }
+.col-range { font-size: .82rem; white-space: nowrap; color: var(--muted-foreground); }
+.col-changes { text-align: center; }
+
+/* Deal badges */
+.deal-badges { display: flex; gap: 4px; align-items: center; flex-wrap: nowrap; }
+.deal-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: .72rem;
+  font-weight: 600;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  white-space: nowrap;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.deal-badge-overflow {
+  font-size: .72rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+/* Changes badge */
+.changes-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: .78rem;
+  font-weight: 700;
+}
+.changes-badge.low { background: #dcfce7; color: #166534; }
+.changes-badge.mid { background: #fef9c3; color: #854d0e; }
+.changes-badge.high { background: #fee2e2; color: #991b1b; }
+
+/* Sparkline cell */
+.sparkline-cell { width: 140px; min-width: 140px; }
+.sparkline-cell svg { display: block; }
+
+/* Details button */
+.btn-details {
+  padding: 5px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: .82rem;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background .15s, border-color .15s;
+  white-space: nowrap;
+}
+.btn-details:hover {
+  background: var(--muted);
+  border-color: var(--border-strong);
+}
+
+/* Pagination */
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+  font-size: .82rem;
+  color: var(--muted-foreground);
+  background: var(--muted);
+}
+.pagination-btns {
+  display: flex;
+  gap: 6px;
+}
+.pagination-btns button {
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  cursor: pointer;
+  font-size: .82rem;
+  font-family: inherit;
+  color: var(--foreground);
+  transition: background .15s;
+}
+.pagination-btns button:hover:not(:disabled) { background: var(--muted); }
+.pagination-btns button:disabled { opacity: .4; cursor: default; }
+
+/* Loading / empty states */
+.state-msg {
+  padding: 64px 24px;
+  text-align: center;
+  color: var(--muted-foreground);
+  font-size: 1rem;
+}
+.spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin .6s linear infinite;
+  margin: 0 auto 12px;
+}
+
+/* Row entrance */
+@keyframes rowIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Dialog ───────────────────────────────────────────────── */
+dialog {
+  border: none;
+  border-radius: calc(var(--radius) + 4px);
+  padding: 0;
+  width: min(880px, 92vw);
+  max-height: 88vh;
+  box-shadow: var(--shadow-lg);
+  background: var(--card);
+  color: var(--foreground);
+  overflow-y: auto;
+  overflow-x: hidden;
+  inset: 0;
+  margin: auto;
+}
+dialog::backdrop {
+  background: rgba(28,25,23,.45);
+  backdrop-filter: blur(4px);
+}
+.dialog-inner {}
+.dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 16px 24px 12px;
+  border-bottom: 1px solid var(--border);
+  gap: 16px;
+}
+.dialog-header-left { flex: 1; min-width: 0; }
+.dialog-asin {
+  font-size: .78rem;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--muted-foreground);
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+.dialog-title {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.3;
+  margin-bottom: 4px;
+}
+.dialog-brand {
+  font-size: .85rem;
+  color: var(--muted-foreground);
+}
+.btn-close {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  cursor: pointer;
+  font-size: 1.1rem;
+  color: var(--muted-foreground);
+  transition: background .15s;
+  flex-shrink: 0;
+}
+.btn-close:hover { background: var(--muted); color: var(--foreground); }
+
+.dialog-stats {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+}
+.dialog-stat {
+  flex: 1;
+  padding: 10px 16px;
+  border-right: 1px solid var(--border);
+  text-align: center;
+}
+.dialog-stat:last-child { border-right: none; }
+.dialog-stat-label {
+  font-size: .72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--muted-foreground);
+  margin-bottom: 2px;
+}
+.dialog-stat-value {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.dialog-deals {
+  padding: 8px 24px;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+}
+.dialog-deals:empty { display: none; }
+
+.dialog-chart-wrap {
+  padding: 20px 28px 28px;
+}
+.dialog-chart-container {
+  position: relative;
+  height: 320px;
+}
+.dialog-chart-hint {
+  text-align: center;
+  font-size: .78rem;
+  color: var(--muted-foreground);
+  margin-top: 10px;
+}
+.dialog-chart-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.btn-reset-zoom {
+  padding: 5px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: .78rem;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .15s;
+}
+.btn-reset-zoom:hover { background: var(--muted); }
+
+/* ── Responsive ───────────────────────────────────────────── */
+@media (max-width: 900px) {
+  .sidebar { display: none; }
+  .main { margin-left: 0; padding: 20px 16px 40px; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+        <rect width="28" height="28" rx="6" fill="#ea580c"/>
+        <path d="M8 20L14 8l6 12" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="14" cy="18" r="1.5" fill="#fff"/>
+      </svg>
+      <span>NSTAR</span>
+    </div>
+    <ul class="sidebar-nav">
+      <li><a href="#">
+        <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        Dashboard
+      </a></li>
+      <li><a href="#" class="active">
+        <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 16l4-6 4 4 5-8"/></svg>
+        Analytics
+      </a></li>
+      <li><a href="#">
+        <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg>
+        Projects
+      </a></li>
+    </ul>
+    <div class="sidebar-footer">Price History Demo</div>
+  </aside>
+
+  <!-- Main content -->
+  <main class="main">
+    <div class="breadcrumb"><a href="#">All Reports</a> &rsaquo; Price History</div>
+
+    <div class="page-header">
+      <h1 class="page-title">BuyBox Price History</h1>
+      <div class="stat-pills" id="statPills"></div>
+    </div>
+
+    <div class="controls">
+      <div class="chip-group" id="rangeChips">
+        <button class="chip" data-range="7">7D</button>
+        <button class="chip" data-range="30">30D</button>
+        <button class="chip" data-range="90">90D</button>
+        <button class="chip active" data-range="all">All</button>
+      </div>
+      <input class="search-box" id="searchBox" type="text" placeholder="Filter ASIN, title, or brand…">
+    </div>
+
+    <div class="table-wrap" id="tableWrap">
+      <div class="state-msg" id="loadingState">
+        <div class="spinner"></div>
+        Loading product data&hellip;
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- Detail dialog -->
+<dialog id="detailDialog">
+  <div class="dialog-inner">
+    <div class="dialog-header">
+      <div class="dialog-header-left">
+        <div class="dialog-asin" id="dlgAsin"></div>
+        <div class="dialog-title" id="dlgTitle"></div>
+        <div class="dialog-brand" id="dlgBrand"></div>
+      </div>
+      <button class="btn-close" id="dlgClose" aria-label="Close">&times;</button>
+    </div>
+    <div class="dialog-stats" id="dlgStats"></div>
+    <div class="dialog-deals" id="dlgDeals"></div>
+    <div class="dialog-chart-wrap">
+      <div class="dialog-chart-container">
+        <canvas id="dlgChart"></canvas>
+      </div>
+      <div class="dialog-chart-hint">Scroll to zoom &middot; Drag to pan &middot; Double-click to reset</div>
+      <div class="dialog-chart-actions">
+        <button class="btn-reset-zoom" id="btnResetZoom">Reset Zoom</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ── State ──────────────────────────────────────────────── */
+  let allProducts = [];          // [{asin, title, brand, buybox_price_history, live_deals}]
+  let filteredProducts = [];
+  let currentRange = 'all';      // '7','30','90','all'
+  let searchQuery = '';
+  let page = 0;
+  const PAGE_SIZE = 25;
+  let dialogChart = null;
+
+  /* ── DOM refs ───────────────────────────────────────────── */
+  const $tableWrap   = document.getElementById('tableWrap');
+  const $loading     = document.getElementById('loadingState');
+  const $statPills   = document.getElementById('statPills');
+  const $searchBox   = document.getElementById('searchBox');
+  const $rangeChips  = document.getElementById('rangeChips');
+  const $dialog      = document.getElementById('detailDialog');
+  const $dlgAsin     = document.getElementById('dlgAsin');
+  const $dlgTitle    = document.getElementById('dlgTitle');
+  const $dlgBrand    = document.getElementById('dlgBrand');
+  const $dlgStats    = document.getElementById('dlgStats');
+  const $dlgDeals    = document.getElementById('dlgDeals');
+  const $dlgChart    = document.getElementById('dlgChart');
+  const $dlgClose    = document.getElementById('dlgClose');
+  const $btnReset    = document.getElementById('btnResetZoom');
+
+  /* ── Helpers ────────────────────────────────────────────── */
+  function fmt(price) {
+    return '$' + price.toFixed(2);
+  }
+
+  function rangeMs() {
+    if (currentRange === 'all') return Infinity;
+    return parseInt(currentRange, 10) * 86400000;
+  }
+
+  function filterHistory(history) {
+    if (currentRange === 'all') return history;
+    const cutoff = Date.now() - rangeMs();
+    var filtered = history.filter(function (p) { return new Date(p[0]).getTime() >= cutoff; });
+    if (filtered.length === 0 && history.length > 0) {
+      filtered = [history[history.length - 1]];
+    }
+    return filtered;
+  }
+
+  function countChanges(history) {
+    let n = 0;
+    for (let i = 1; i < history.length; i++) {
+      if (history[i][1] !== history[i - 1][1]) n++;
+    }
+    return n;
+  }
+
+  /* ── Data load ──────────────────────────────────────────── */
+  fetch('data/products_data_cleaned.json')
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      allProducts = Object.entries(data).map(function (entry) {
+        return {
+          asin: entry[0],
+          title: entry[1].title || '—',
+          brand: entry[1].brand || '—',
+          buybox_price_history: entry[1].buybox_price_history || [],
+          live_deals: entry[1].live_deals || []
+        };
+      });
+      $loading.remove();
+      applyFilters();
+      renderStats();
+    })
+    .catch(function (err) {
+      $loading.innerHTML = '<p style="color:var(--destructive)">Failed to load data.<br>' +
+        'Make sure you are serving via HTTP (e.g. <code>python -m http.server 8080</code>).</p>';
+      console.error(err);
+    });
+
+  /* ── Filters ────────────────────────────────────────────── */
+  function applyFilters() {
+    const q = searchQuery.toLowerCase();
+    filteredProducts = allProducts.filter(function (p) {
+      if (!q) return true;
+      return p.asin.toLowerCase().includes(q) ||
+             p.title.toLowerCase().includes(q) ||
+             p.brand.toLowerCase().includes(q);
+    });
+    page = 0;
+    renderTable();
+  }
+
+  $searchBox.addEventListener('input', function () {
+    searchQuery = this.value.trim();
+    applyFilters();
+  });
+
+  $rangeChips.addEventListener('click', function (e) {
+    const btn = e.target.closest('.chip');
+    if (!btn) return;
+    $rangeChips.querySelectorAll('.chip').forEach(function (c) { c.classList.remove('active'); });
+    btn.classList.add('active');
+    currentRange = btn.dataset.range;
+    applyFilters();
+  });
+
+  /* ── Stats pills ────────────────────────────────────────── */
+  function renderStats() {
+    const totalAsins = allProducts.length;
+    let totalSamples = 0;
+    let totalChanges = 0;
+    allProducts.forEach(function (p) {
+      totalSamples += p.buybox_price_history.length;
+      totalChanges += countChanges(p.buybox_price_history);
+    });
+    $statPills.innerHTML =
+      pill(totalAsins, 'ASINs') +
+      pill(totalSamples.toLocaleString(), 'Samples') +
+      pill((totalChanges / (totalAsins || 1)).toFixed(1), 'Avg Changes');
+  }
+  function pill(value, label) {
+    return '<div class="stat-pill"><strong>' + value + '</strong><span>' + label + '</span></div>';
+  }
+
+  /* ── Table ──────────────────────────────────────────────── */
+  function renderTable() {
+    const total = filteredProducts.length;
+    const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    if (page >= totalPages) page = totalPages - 1;
+    const start = page * PAGE_SIZE;
+    const slice = filteredProducts.slice(start, start + PAGE_SIZE);
+
+    let html = '<table><thead><tr>' +
+      '<th>ASIN</th>' +
+      '<th>Title</th>' +
+      '<th>Brand</th>' +
+      '<th>Deals</th>' +
+      '<th>Latest</th>' +
+      '<th>Range</th>' +
+      '<th>Changes</th>' +
+      '<th>Timeline</th>' +
+      '<th></th>' +
+      '</tr></thead><tbody>';
+
+    if (slice.length === 0) {
+      html += '<tr><td colspan="9" class="state-msg">No products match your filters.</td></tr>';
+    }
+
+    slice.forEach(function (p, idx) {
+      var fh = filterHistory(p.buybox_price_history);
+      var allPrices = p.buybox_price_history;
+      var latest = fh.length ? fh[fh.length - 1][1] : (allPrices.length ? allPrices[allPrices.length - 1][1] : null);
+      var prices = fh.map(function (x) { return x[1]; });
+      var mn = prices.length ? Math.min.apply(null, prices) : 0;
+      var mx = prices.length ? Math.max.apply(null, prices) : 0;
+      var changes = countChanges(fh);
+
+      html += '<tr style="animation-delay:' + (idx * 18) + 'ms">';
+      html += '<td class="col-asin">' + p.asin + '</td>';
+      html += '<td class="col-title" title="' + escHtml(p.title) + '">' + escHtml(p.title) + '</td>';
+      html += '<td class="col-brand">' + escHtml(p.brand) + '</td>';
+      html += '<td>' + dealBadgesHtml(p.live_deals) + '</td>';
+      html += '<td class="col-price">' + (latest !== null ? fmt(latest) : '—') + '</td>';
+      html += '<td class="col-range">' + (prices.length ? fmt(mn) + ' – ' + fmt(mx) : '—') + '</td>';
+      html += '<td class="col-changes">' + changesBadge(changes) + '</td>';
+      html += '<td class="sparkline-cell">' + sparklineSvg(fh) + '</td>';
+      html += '<td><button class="btn-details" data-asin="' + p.asin + '">Details &rsaquo;</button></td>';
+      html += '</tr>';
+    });
+
+    html += '</tbody></table>';
+
+    html += '<div class="pagination">' +
+      '<span>Showing ' + (total ? start + 1 : 0) + '–' + Math.min(start + PAGE_SIZE, total) + ' of ' + total + '</span>' +
+      '<div class="pagination-btns">' +
+        '<button id="pgPrev"' + (page <= 0 ? ' disabled' : '') + '>&lsaquo; Prev</button>' +
+        '<button id="pgNext"' + (page >= totalPages - 1 ? ' disabled' : '') + '>Next &rsaquo;</button>' +
+      '</div></div>';
+
+    $tableWrap.innerHTML = html;
+
+    var prev = document.getElementById('pgPrev');
+    var next = document.getElementById('pgNext');
+    if (prev) prev.addEventListener('click', function () { page--; renderTable(); });
+    if (next) next.addEventListener('click', function () { page++; renderTable(); });
+
+    $tableWrap.querySelectorAll('.btn-details').forEach(function (btn) {
+      btn.addEventListener('click', function () { openDialog(btn.dataset.asin); });
+    });
+  }
+
+  function escHtml(s) {
+    var d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
+  }
+
+  function dealBadgesHtml(deals) {
+    if (!deals || !deals.length) return '<span style="color:var(--muted-foreground);font-size:.78rem">—</span>';
+    var html = '<div class="deal-badges">';
+    var show = deals.slice(0, 2);
+    show.forEach(function (d) {
+      html += '<span class="deal-badge" title="' + escHtml(d.badge) + '">' + escHtml(d.badge) + '</span>';
+    });
+    if (deals.length > 2) {
+      html += '<span class="deal-badge-overflow">+' + (deals.length - 2) + '</span>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function changesBadge(n) {
+    var cls = n <= 3 ? 'low' : n <= 10 ? 'mid' : 'high';
+    return '<span class="changes-badge ' + cls + '">' + n + '</span>';
+  }
+
+  /* ── Sparkline (SVG) ────────────────────────────────────── */
+  function sparklineSvg(history) {
+    if (history.length === 0) {
+      return '<svg width="130" height="32" viewBox="0 0 130 32"><text x="65" y="20" text-anchor="middle" font-size="10" fill="var(--muted-foreground)">—</text></svg>';
+    }
+    if (history.length === 1) {
+      return '<svg width="130" height="32" viewBox="0 0 130 32">' +
+        '<line x1="2" y1="16" x2="128" y2="16" stroke="var(--primary)" stroke-width="1.5" stroke-dasharray="4 3" opacity=".5"/>' +
+        '<circle cx="65" cy="16" r="3" fill="var(--primary)"/>' +
+        '<text x="65" y="30" text-anchor="middle" font-size="9" font-weight="600" fill="var(--muted-foreground)">$' + history[0][1].toFixed(2) + '</text>' +
+        '</svg>';
+    }
+
+    var W = 130, H = 32, pad = 2;
+    var prices = history.map(function (h) { return h[1]; });
+    var mn = Math.min.apply(null, prices);
+    var mx = Math.max.apply(null, prices);
+    var range = mx - mn || 1;
+
+    var points = history.map(function (h, i) {
+      var x = pad + (i / (history.length - 1)) * (W - 2 * pad);
+      var y = H - pad - ((h[1] - mn) / range) * (H - 2 * pad);
+      return x.toFixed(1) + ',' + y.toFixed(1);
+    });
+
+    var polyline = points.join(' ');
+    var areaPoints = points.join(' ') + ' ' + (W - pad).toFixed(1) + ',' + (H - pad) + ' ' + pad + ',' + (H - pad);
+
+    return '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' +
+      '<polygon points="' + areaPoints + '" fill="rgba(234,88,12,.10)"/>' +
+      '<polyline points="' + polyline + '" fill="none" stroke="var(--primary)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>' +
+      '</svg>';
+  }
+
+  /* ── Detail dialog ──────────────────────────────────────── */
+  function openDialog(asin) {
+    var p = allProducts.find(function (x) { return x.asin === asin; });
+    if (!p) return;
+
+    $dlgAsin.textContent = p.asin;
+    $dlgTitle.textContent = p.title;
+    $dlgBrand.textContent = p.brand;
+
+    var fh = filterHistory(p.buybox_price_history);
+    var allH = p.buybox_price_history;
+    var prices = allH.map(function (x) { return x[1]; });
+    var latest = prices.length ? prices[prices.length - 1] : 0;
+    var mn = prices.length ? Math.min.apply(null, prices) : 0;
+    var mx = prices.length ? Math.max.apply(null, prices) : 0;
+    var avg = prices.length ? prices.reduce(function (a, b) { return a + b; }, 0) / prices.length : 0;
+
+    $dlgStats.innerHTML =
+      statBlock('Latest', fmt(latest)) +
+      statBlock('Min', fmt(mn)) +
+      statBlock('Max', fmt(mx)) +
+      statBlock('Avg', fmt(avg)) +
+      statBlock('Samples', allH.length.toString());
+
+    $dlgDeals.innerHTML = '';
+    if (p.live_deals && p.live_deals.length) {
+      p.live_deals.forEach(function (d) {
+        var el = document.createElement('span');
+        el.className = 'deal-badge';
+        el.textContent = d.badge;
+        el.title = d.dealType;
+        $dlgDeals.appendChild(el);
+      });
+    }
+
+    buildChart(allH);
+    $dialog.showModal();
+    $dlgClose.focus();
+  }
+
+  function statBlock(label, value) {
+    return '<div class="dialog-stat">' +
+      '<div class="dialog-stat-label">' + label + '</div>' +
+      '<div class="dialog-stat-value">' + value + '</div></div>';
+  }
+
+  $dlgClose.addEventListener('click', function () { $dialog.close(); });
+  $dialog.addEventListener('click', function (e) {
+    if (e.target === $dialog) $dialog.close();
+  });
+
+  /* ── Chart.js in dialog ─────────────────────────────────── */
+  function buildChart(history) {
+    if (dialogChart) {
+      dialogChart.destroy();
+      dialogChart = null;
+    }
+    if (!history.length) return;
+
+    var data = history.map(function (h) {
+      return { x: new Date(h[0]), y: h[1] };
+    });
+
+    dialogChart = new Chart($dlgChart, {
+      type: 'line',
+      data: {
+        datasets: [{
+          label: 'BuyBox Price',
+          data: data,
+          borderColor: '#ea580c',
+          backgroundColor: 'rgba(234,88,12,.08)',
+          borderWidth: 2,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          pointHoverBackgroundColor: '#ea580c',
+          pointHoverBorderColor: '#fff',
+          pointHoverBorderWidth: 2,
+          fill: true,
+          tension: 0.15,
+          clip: false
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        layout: { padding: { left: 4, right: 4, top: 8, bottom: 4 } },
+        interaction: {
+          mode: 'index',
+          intersect: false
+        },
+        scales: {
+          x: {
+            type: 'time',
+            grid: { color: 'rgba(0,0,0,.04)' },
+            ticks: {
+              font: { family: 'IBM Plex Sans', size: 11 },
+              color: '#78716c',
+              maxTicksLimit: 10
+            }
+          },
+          y: {
+            grid: { color: 'rgba(0,0,0,.04)' },
+            ticks: {
+              font: { family: 'IBM Plex Sans', size: 11 },
+              color: '#78716c',
+              callback: function (v) { return '$' + v.toFixed(2); }
+            }
+          }
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#1c1917',
+            titleFont: { family: 'IBM Plex Sans', size: 12 },
+            bodyFont: { family: 'IBM Plex Sans', size: 13, weight: '600' },
+            padding: 10,
+            cornerRadius: 6,
+            displayColors: false,
+            callbacks: {
+              title: function (items) {
+                if (!items.length) return '';
+                return items[0].raw.x.toLocaleString();
+              },
+              label: function (ctx) { return '$' + ctx.raw.y.toFixed(2); }
+            }
+          },
+          zoom: {
+            pan: { enabled: true, mode: 'x' },
+            zoom: {
+              wheel: { enabled: true },
+              pinch: { enabled: true },
+              drag: { enabled: false },
+              mode: 'x',
+              onZoomComplete: function () {}
+            }
+          }
+        }
+      }
+    });
+  }
+
+  $btnReset.addEventListener('click', function () {
+    if (dialogChart) dialogChart.resetZoom();
+  });
+
+})();
+</script>
+</body>
+</html>
