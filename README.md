@@ -2,6 +2,19 @@
 
 Demo dashboard for product buy-box price history, backed by Keepa data and a static Chart.js UI.
 
+## Get the code
+
+If you have [Git](https://git-scm.com/downloads) installed, open a terminal, go to the folder where you keep projects, then run:
+
+```bash
+git clone https://github.com/ararchieves/product-price-history-chat-demo.git
+cd product-price-history-chat-demo
+```
+
+Repository: [github.com/ararchieves/product-price-history-chat-demo](https://github.com/ararchieves/product-price-history-chat-demo).
+
+If you do not use Git, open that link in your browser and use **Code → Download ZIP**, then unzip the folder and use it like any other project on your computer.
+
 ---
 
 ## Open the dashboard (no terminal)
